@@ -1,0 +1,57 @@
+name: Build APK
+
+# Fork-only: builds installable APKs from the latest commits and keeps them as run artifacts.
+# "fast" = optimized like release (R8) but debug-signed, app id com.mccal.folio.dev ("Folio Dev").
+# "debug" = same app id, unoptimized ("Folio Debug").
+# If the secret DEBUG_KEYSTORE_B64 (base64 of a debug.keystore, pass "android", alias androiddebugkey) is set,
+# every run signs with that key, so a new build installs over the previous one.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - name: Stable debug key (if provided)
+        env:
+          DEBUG_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$DEBUG_KEYSTORE_B64" ]; then
+            mkdir -p ~/.android
+            echo "$DEBUG_KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+            echo "Using the stable debug key from secrets"
+          else
+            echo "No DEBUG_KEYSTORE_B64 secret: signing with this runner's throwaway debug key"
+          fi
+      - name: Build fast and debug APKs
+        run: ./gradlew :app:assembleFast :app:assembleDebug
+      - name: Name the APKs after the commit
+        run: |
+          mkdir -p out
+          short=$(git rev-parse --short HEAD)
+          for f in app/build/outputs/apk/*/*.apk; do
+            cp "$f" "out/folio-$(basename "$(dirname "$f")")-$short.apk"
+          done
+          ls -l out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: folio-apk
+          path: out/*.apk
+          if-no-files-found: error
+          retention-days: 30
