@@ -418,7 +418,7 @@ class IslandListenerService : NotificationListenerService() {
             return IslandActivity.Navigation(sbn.packageName, title(sbn) ?: getString(R.string.island_navigating),
                 extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(), appIcon(sbn.packageName), sbn.key)
         }
-        ongoing.firstOrNull { it.notification.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER) }?.let { sbn ->
+        ongoing.firstOrNull { isTimerNotification(it.notification) }?.let { sbn ->
             val n = sbn.notification
             return IslandActivity.Timer(sbn.packageName, title(sbn) ?: appLabel(sbn.packageName), appIcon(sbn.packageName),
                 n.`when`, n.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN), sbn.key)
@@ -428,7 +428,7 @@ class IslandListenerService : NotificationListenerService() {
 
     private fun currentTimer(): IslandActivity.Timer? {
         val sbn = runCatching { activeNotifications }.getOrNull().orEmpty()
-            .filter { it.isOngoing && it.packageName != packageName && it.notification.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER) && !CallControls.isCall(it.notification) }
+            .filter { it.isOngoing && it.packageName != packageName && isTimerNotification(it.notification) && !CallControls.isCall(it.notification) }
             .maxByOrNull { it.postTime } ?: return null
         val n = sbn.notification
         val title = n.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: appLabel(sbn.packageName)
@@ -619,6 +619,21 @@ class IslandListenerService : NotificationListenerService() {
          */
         internal fun playbackIsLive(state: Int?) = state == PlaybackState.STATE_PLAYING ||
             state == PlaybackState.STATE_BUFFERING || state == PlaybackState.STATE_CONNECTING
+
+        /**
+         * A running clock that is a timer or stopwatch, not a player. Some players (MeeTube, io.yash.meetube) set
+         * showChronometer on their MediaStyle notification, and the island showed the song as an orange timer ahead of
+         * the music. A notification that is media (transport category, a media session, or a media template) is the
+         * player's, and the island reads that from the session instead.
+         */
+        internal fun isTimerNotification(n: Notification): Boolean {
+            val extras = n.extras ?: return false
+            if (!extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER)) return false
+            if (n.category == Notification.CATEGORY_TRANSPORT) return false
+            if (extras.containsKey(Notification.EXTRA_MEDIA_SESSION)) return false
+            val template = extras.getString(Notification.EXTRA_TEMPLATE).orEmpty()
+            return !template.endsWith("MediaStyle") && !template.endsWith("DecoratedMediaCustomViewStyle")
+        }
         private val QUIET_CATEGORIES = setOf(Notification.CATEGORY_CALL, Notification.CATEGORY_TRANSPORT, Notification.CATEGORY_PROGRESS,
             Notification.CATEGORY_SERVICE, Notification.CATEGORY_NAVIGATION, Notification.CATEGORY_STATUS, "stopwatch", "location_sharing", "workout")
         private val OVERFLOW_TITLE = Regex("^\\d+ more notifications?$", RegexOption.IGNORE_CASE)
